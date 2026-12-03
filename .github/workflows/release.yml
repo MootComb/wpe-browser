@@ -42,34 +42,47 @@ jobs:
   build:
     needs: prepare
     runs-on: ubuntu-24.04
+    container: archlinux:latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
-            apt: build-essential pkg-config libwpewebkit-2.0-dev libjavascriptcoregtk-4.1-dev
+          - abi: x86_64
     steps:
+      - name: Update keyring and system
+        run: |
+          # Обновление keyring крайне важно в контейнере Arch, иначе pacman может выдать ошибку из-за истечения срока действия ключей
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm
+
       - uses: actions/checkout@v4
         with:
           submodules: false
 
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ${{ matrix.apt }}
+          pacman -S --noconfirm --needed base-devel pkgconf wpewebkit
+
+      - name: Verify pkg-config
+        run: |
+          pkg-config --modversion wpe-webkit-2.0
+          pkg-config --cflags --libs wpe-webkit-2.0
 
       - name: Build
         run: |
           set -e
-          $CC -std=gnu11 \
+          # Использование -static-libgcc вместо -static, поскольку WPE/WebKit в Arch предоставляет только .so
+          # Использование -flto для оптимизации, удаление -fuse-linker-plugin во избежание проблем с плагинами в контейнере
+          cc -std=gnu11 \
             -O3 \
-            -static \
-            -flto=auto -fuse-linker-plugin \
+            -static-libgcc \
+            -flto=auto \
             -ffast-math -fno-math-errno -fno-trapping-math \
             -fomit-frame-pointer -fno-semantic-interposition \
             -fno-plt -fvisibility=hidden \
             -pthread \
-            -DNDEBUG -D_FORTIFY_SOURCE=3 \
+            -DNDEBUG -D_FORTIFY_SOURCE=2 \
             -fstack-protector-strong -fstack-clash-protection \
             -pipe \
             -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion \
@@ -81,32 +94,31 @@ jobs:
             -Wunused -Wunused-macros -Wunused-result -Wvla \
             -Wstack-usage=65536 -Wframe-larger-than=65536 \
             -o "${TOOL_NAME}" wpeplatform-launcher.c \
-            $(pkg-config --cflags --libs wpe-webkit-2.0 javascriptcoregtk-4.1)
+            $(pkg-config --cflags --libs wpe-webkit-2.0)
 
-      - name: Verify
+      - name: Verify binary
         run: |
           set -e
-          file WPEPlatformLauncher
-          test -x WPEPlatformLauncher
+          file "${TOOL_NAME}"
+          test -x "${TOOL_NAME}"
+          ldd "${TOOL_NAME}" || true
 
       - name: Package
         run: |
           set -e
           VERSION="${{ needs.prepare.outputs.version }}"
-          ABI="${{ matrix.arch }}"
-          NAME="${TOOL_NAME}-${ABI}-${VERSION}"
-
-          mkdir -p "dist/$NAME"
-          cp -a WPEPlatformLauncher "dist/$NAME/WPEPlatformLauncher"
-          cp -a VERSION "dist/$NAME/VERSION"
-
+          ABI="${{ matrix.abi }}"
+          OUT="dist/${TOOL_NAME}-${ABI}-${VERSION}"
+          mkdir -p dist
+          cp -a "${TOOL_NAME}" "${OUT}"
+          chmod +x "${OUT}"
           ls -lR dist
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.TOOL_NAME }}-${{ matrix.arch }}-${{ needs.prepare.outputs.version }}
-          path: dist/${{ env.TOOL_NAME }}-${{ matrix.arch }}-${{ needs.prepare.outputs.version }}/WPEPlatformLauncher
+          name: ${{ env.TOOL_NAME }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
+          path: dist/${{ env.TOOL_NAME }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
 
   release:
     needs: [prepare, build]
@@ -121,25 +133,6 @@ jobs:
       - name: List artifacts
         run: ls -lR artifacts
 
-      - name: Rename binaries for release
-        run: |
-          set -e
-          VERSION="${{ needs.prepare.outputs.version }}"
-          mkdir -p release
-          for f in artifacts/*/WPEPlatformLauncher artifacts/WPEPlatformLauncher; do
-            [ -f "$f" ] || continue
-            # determine arch from the artifact directory name if possible
-            dir="$(basename "$(dirname "$f")")"
-            # dir looks like WPEPlatformLauncher-x86_64-<version>, fallback:
-            arch="x86_64"
-            if echo "$dir" | grep -q 'x86_64'; then arch="x86_64"; fi
-            out="release/${TOOL_NAME}-${arch}-${VERSION}"
-            cp -a "$f" "$out"
-            chmod +x "$out"
-            echo "Created $out"
-          done
-          ls -lR release
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -153,21 +146,19 @@ jobs:
 
             ## Assets
 
-            - `WPEPlatformLauncher-x86_64-<version>` — statically linked
-              x86_64 binary (no archive, plain executable)
+            - `WPEPlatformLauncher-x86_64-<version>` — binary linked against
+              Arch Linux WPE WebKit
 
-            Supported ABIs: `x86_64`.
+            ## Build environment
 
-            ## Build flags
-
-            - `-O3 -static -flto=auto -fuse-linker-plugin`
-            - `-fstack-protector-strong -fstack-clash-protection`
-            - `-D_FORTIFY_SOURCE=3`
+            - Arch Linux (`archlinux:latest` container)
+            - `wpewebkit` package from official Arch repository
+            - `-O3 -flto=auto -static-libgcc` (core libraries remain dynamic)
 
             ## Changes
             - Initial release
           files: |
-            release/*
+            artifacts/*
           fail_on_unmatched_files: true
           overwrite_files: true
         env:

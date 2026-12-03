@@ -61,8 +61,10 @@ jobs:
       - name: Build
         run: |
           set -e
-          cc -std=gnu11 \
-            -O3 -static \
+          $CC -std=gnu11 \
+            -O3 \
+            -static \
+            -flto=auto -fuse-linker-plugin \
             -ffast-math -fno-math-errno -fno-trapping-math \
             -fomit-frame-pointer -fno-semantic-interposition \
             -fno-plt -fvisibility=hidden \
@@ -78,7 +80,7 @@ jobs:
             -Wbad-function-cast -Wstrict-aliasing=2 -Wswitch-enum -Wswitch-default \
             -Wunused -Wunused-macros -Wunused-result -Wvla \
             -Wstack-usage=65536 -Wframe-larger-than=65536 \
-            -o WPEPlatformLauncher wpeplatform-launcher.c \
+            -o "${TOOL_NAME}" wpeplatform-launcher.c \
             $(pkg-config --cflags --libs wpe-webkit-2.0 javascriptcoregtk-4.1)
 
       - name: Verify

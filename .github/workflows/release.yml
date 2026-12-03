@@ -37,21 +37,11 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           echo "tool_name=$TOOL_NAME" >> "$GITHUB_OUTPUT"
-          echo "Version: $VERSION"
-          echo "Tool name: $TOOL_NAME"
 
   build-native:
     needs: prepare
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     container: archlinux:latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            abi: x86_64
-          - runner: ubuntu-24.04-arm
-            abi: aarch64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,11 +54,14 @@ jobs:
           pacman -Syu --noconfirm
           pacman -S --noconfirm --needed base-devel pkgconf wpewebkit
 
-      - name: Verify pkg-config
+      - name: Verify pkg-config modules
         run: |
-          pkg-config --modversion wpe-webkit-2.0
-          pkg-config --modversion wpe-platform-2.0
-          pkg-config --cflags --libs wpe-webkit-2.0 wpe-platform-2.0
+          echo "=== wpe-webkit-2.0 ==="
+          pkg-config --modversion wpe-webkit-2.0 || exit 1
+          echo "=== wpe-platform-2.0 ==="
+          pkg-config --modversion wpe-platform-2.0 || exit 1
+          echo "=== cflags ==="
+          pkg-config --cflags wpe-webkit-2.0 wpe-platform-2.0
 
       - name: Build
         env:
@@ -91,16 +84,16 @@ jobs:
             -Wunused -Wunused-macros -Wunused-result -Wvla \
             -Wstack-usage=65536 -Wframe-larger-than=65536 \
             -o "${TOOL_NAME}" main.c \
-            $(pkg-config --cflags --libs wpe-webkit-2.0 wpe-platform-2.0 javascriptcoregtk-4.1)
+            $(pkg-config --cflags --libs wpe-webkit-2.0 wpe-platform-2.0)
           file "${TOOL_NAME}"
           mkdir -p dist
-          cp "${TOOL_NAME}" "dist/${TOOL_NAME}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}"
+          cp "${TOOL_NAME}" "dist/${TOOL_NAME}-x86_64-${{ needs.prepare.outputs.version }}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ needs.prepare.outputs.tool_name }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
-          path: dist/${{ needs.prepare.outputs.tool_name }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
+          name: ${{ needs.prepare.outputs.tool_name }}-x86_64-${{ needs.prepare.outputs.version }}
+          path: dist/${{ needs.prepare.outputs.tool_name }}-x86_64-${{ needs.prepare.outputs.version }}
 
   release:
     needs: [prepare, build-native]
@@ -130,13 +123,12 @@ jobs:
             ## Assets
 
             - `${{ needs.prepare.outputs.tool_name }}-x86_64-<version>`
-            - `${{ needs.prepare.outputs.tool_name }}-aarch64-<version>`
 
             ## Build environment
 
             - Arch Linux `wpewebkit` package (WPE WebKit 2.54.x)
-            - Native builds: x86_64, aarch64
-            - `-O3 -static-libgcc` (core libraries remain dynamic)
+            - Built against `wpe-webkit-2.0` + `wpe-platform-2.0`
+            - `-O3 -static-libgcc`
 
             ## Changes
             - Initial release

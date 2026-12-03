@@ -2,14 +2,12 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    branches:
+      - '**'
   workflow_dispatch:
 
 permissions:
   contents: write
-
-env:
-  TOOL_NAME: WPEPlatformLauncher
 
 jobs:
   prepare:
@@ -17,18 +15,36 @@ jobs:
     outputs:
       version: ${{ steps.read_version.outputs.version }}
       tag: ${{ steps.read_version.outputs.tag }}
+      tool_name: ${{ steps.read_version.outputs.tool_name }}
     steps:
       - uses: actions/checkout@v4
-      - name: Read VERSION
+        with:
+          submodules: false
+
+      - name: Read VERSION and derive tool name
         id: read_version
         run: |
+          if [ ! -f VERSION ]; then
+            echo "VERSION file not found" >&2
+            exit 1
+          fi
           VERSION="$(grep -v '^[[:space:]]*$' VERSION | head -n1 | tr -d '[:space:]')"
-          [ -n "$VERSION" ] || { echo "VERSION empty"; exit 1; }
+          if [ -z "$VERSION" ]; then
+            echo "VERSION file is empty" >&2
+            exit 1
+          fi
+          # Derive tool name from repository name
+          TOOL_NAME="${GITHUB_REPOSITORY##*/}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tool_name=$TOOL_NAME" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION"
+          echo "Tool name: $TOOL_NAME"
 
   build-native:
     needs: prepare
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
     strategy:
       fail-fast: false
       matrix:
@@ -36,19 +52,28 @@ jobs:
           - runner: ubuntu-24.04
             abi: x86_64
             debarch: amd64
-          - runner: ubuntu-24.04-arm   # GitHub native ARM64 runner
+          - runner: ubuntu-24.04-arm
             abi: aarch64
             debarch: arm64
-    runs-on: ${{ matrix.runner }}
-    container: debian:trixie
     steps:
       - uses: actions/checkout@v4
-      - name: Install deps
+        with:
+          submodules: false
+
+      - name: Install dependencies
         run: |
           apt-get update
           apt-get install -y build-essential pkg-config \
             libwpewebkit-2.0-dev libjavascriptcoregtk-4.1-dev
+
+      - name: Verify pkg-config
+        run: |
+          pkg-config --modversion wpe-webkit-2.0
+          pkg-config --cflags --libs wpe-webkit-2.0
+
       - name: Build
+        env:
+          TOOL_NAME: ${{ needs.prepare.outputs.tool_name }}
         run: |
           set -e
           cc -std=gnu11 -O3 -static-libgcc \
@@ -66,14 +91,17 @@ jobs:
             -Wbad-function-cast -Wstrict-aliasing=2 -Wswitch-enum -Wswitch-default \
             -Wunused -Wunused-macros -Wunused-result -Wvla \
             -Wstack-usage=65536 -Wframe-larger-than=65536 \
-            -o "${TOOL_NAME}" wpeplatform-launcher.c \
+            -o "${TOOL_NAME}" main.c \
             $(pkg-config --cflags --libs wpe-webkit-2.0 javascriptcoregtk-4.1)
+          file "${TOOL_NAME}"
           mkdir -p dist
           cp "${TOOL_NAME}" "dist/${TOOL_NAME}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.TOOL_NAME }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
-          path: dist/${{ env.TOOL_NAME }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
+          name: ${{ needs.prepare.outputs.tool_name }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
+          path: dist/${{ needs.prepare.outputs.tool_name }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
 
   build-cross:
     needs: prepare
@@ -86,6 +114,9 @@ jobs:
           - abi: armv7l
             debarch: armhf
             cross: arm-linux-gnueabihf-
+          - abi: armel
+            debarch: armel
+            cross: arm-linux-gnueabi-
           - abi: i686
             debarch: i386
             cross: i686-linux-gnu-
@@ -98,11 +129,11 @@ jobs:
           - abi: s390x
             debarch: s390x
             cross: s390x-linux-gnu-
-          - abi: armel
-            debarch: armel
-            cross: arm-linux-gnueabi-
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: false
+
       - name: Enable target arch and install cross toolchain
         run: |
           dpkg --add-architecture ${{ matrix.debarch }}
@@ -111,13 +142,14 @@ jobs:
           apt-get install -y \
             libwpewebkit-2.0-dev:${{ matrix.debarch }} \
             libjavascriptcoregtk-4.1-dev:${{ matrix.debarch }} || true
+
       - name: Build with cross-compiler
+        env:
+          TOOL_NAME: ${{ needs.prepare.outputs.tool_name }}
         run: |
           set -e
-          # Для кросс-компиляции pkg-config должен искать .pc файлы целевой архитектуры
           export PKG_CONFIG_PATH=/usr/lib/${{ matrix.cross }}/pkgconfig:/usr/share/pkgconfig
           export PKG_CONFIG_SYSROOT_DIR=/
-          
           ${{ matrix.cross }}gcc -std=gnu11 -O3 -static-libgcc \
             -ffast-math -fno-math-errno -fno-trapping-math \
             -fomit-frame-pointer -fno-semantic-interposition \
@@ -133,29 +165,66 @@ jobs:
             -Wbad-function-cast -Wstrict-aliasing=2 -Wswitch-enum -Wswitch-default \
             -Wunused -Wunused-macros -Wunused-result -Wvla \
             -Wstack-usage=65536 -Wframe-larger-than=65536 \
-            -o "${TOOL_NAME}" wpeplatform-launcher.c \
+            -o "${TOOL_NAME}" main.c \
             $(pkg-config --cflags --libs wpe-webkit-2.0 javascriptcoregtk-4.1)
+          file "${TOOL_NAME}"
           mkdir -p dist
           cp "${TOOL_NAME}" "dist/${TOOL_NAME}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.TOOL_NAME }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
-          path: dist/${{ env.TOOL_NAME }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
+          name: ${{ needs.prepare.outputs.tool_name }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
+          path: dist/${{ needs.prepare.outputs.tool_name }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
 
   release:
     needs: [prepare, build-native, build-cross]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
-      - run: ls -lR artifacts
-      - uses: softprops/action-gh-release@v2
+
+      - name: List artifacts
+        run: ls -lR artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
-          name: ${{ env.TOOL_NAME }} ${{ needs.prepare.outputs.version }}
-          files: artifacts/*
+          name: ${{ needs.prepare.outputs.tool_name }} ${{ needs.prepare.outputs.version }}
+          body: |
+            Release ${{ needs.prepare.outputs.version }} of ${{ needs.prepare.outputs.tool_name }}.
+
+            WPEPlatform WebKit launcher with configurable hotkeys, context
+            menu, and fullscreen support.
+
+            ## Assets
+
+            - `${{ needs.prepare.outputs.tool_name }}-aarch64-<version>`
+            - `${{ needs.prepare.outputs.tool_name }}-armv7l-<version>`
+            - `${{ needs.prepare.outputs.tool_name }}-armel-<version>`
+            - `${{ needs.prepare.outputs.tool_name }}-i686-<version>`
+            - `${{ needs.prepare.outputs.tool_name }}-ppc64le-<version>`
+            - `${{ needs.prepare.outputs.tool_name }}-riscv64-<version>`
+            - `${{ needs.prepare.outputs.tool_name }}-s390x-<version>`
+            - `${{ needs.prepare.outputs.tool_name }}-x86_64-<version>`
+
+            ## Build environment
+
+            - Debian trixie packages for WPE WebKit 2.0
+            - Native builds: x86_64, aarch64
+            - Cross builds: armv7l, armel, i686, riscv64, ppc64le, s390x
+            - `-O3 -static-libgcc` (core libraries remain dynamic)
+
+            ## Changes
+            - Initial release
+          files: |
+            artifacts/*
           fail_on_unmatched_files: true
+          overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

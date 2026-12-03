@@ -17,12 +17,10 @@
 #define DBG(...)  g_print("[DBG] " __VA_ARGS__)
 #define DBG_CTX(...) g_print("[DBG/ctx] " __VA_ARGS__)
 #define DBG_KEY(...) g_print("[DBG/key] " __VA_ARGS__)
-#define DBG_JS(...)  g_print("[DBG/js]  " __VA_ARGS__)
 #else
 #define DBG(...)     do { } while (0)
 #define DBG_CTX(...) do { } while (0)
 #define DBG_KEY(...) do { } while (0)
-#define DBG_JS(...)  do { } while (0)
 #endif
 
 // Portability shim: older WPEPlatform exposes the Meta modifier as
@@ -86,15 +84,17 @@ static gchar *hkFullscreen = NULL;   // --hotkey-fullscreen
 static gchar *hkEscape = NULL;       // --hotkey-escape
 
 // Hotkey disabled mask - each built-in hotkey owns one bit.
+// Defined as unsigned constants so that ~HK_* is always a guint expression
+// and never triggers -Wsign-conversion warnings.
 typedef enum {
-    HK_QUIT       = 1 << 0,
-    HK_RELOAD     = 1 << 1,
-    HK_INSPECTOR  = 1 << 2,
-    HK_BACK       = 1 << 3,
-    HK_FORWARD    = 1 << 4,
-    HK_FULLSCREEN = 1 << 5,
-    HK_ESCAPE     = 1 << 6,
-    HK_ALL        = 0x7f,
+    HK_QUIT       = 1u << 0,
+    HK_RELOAD     = 1u << 1,
+    HK_INSPECTOR  = 1u << 2,
+    HK_BACK       = 1u << 3,
+    HK_FORWARD    = 1u << 4,
+    HK_FULLSCREEN = 1u << 5,
+    HK_ESCAPE     = 1u << 6,
+    HK_ALL        = 0x7fu,
 } HotkeyFlags;
 
 static guint disabledHotkeys = 0;
@@ -350,13 +350,13 @@ static gboolean parseNoHotkey(const char *option_name, const char *value,
     for (guint i = 0; names[i]; i++) {
         gchar *n = g_strstrip(names[i]);
         if (!*n) continue;
-        if      (g_ascii_strcasecmp(n, "quit")       == 0) disabledHotkeys |= HK_QUIT;
-        else if (g_ascii_strcasecmp(n, "reload")     == 0) disabledHotkeys |= HK_RELOAD;
-        else if (g_ascii_strcasecmp(n, "inspector")  == 0) disabledHotkeys |= HK_INSPECTOR;
-        else if (g_ascii_strcasecmp(n, "back")       == 0) disabledHotkeys |= HK_BACK;
-        else if (g_ascii_strcasecmp(n, "forward")    == 0) disabledHotkeys |= HK_FORWARD;
-        else if (g_ascii_strcasecmp(n, "fullscreen") == 0) disabledHotkeys |= HK_FULLSCREEN;
-        else if (g_ascii_strcasecmp(n, "escape")     == 0) disabledHotkeys |= HK_ESCAPE;
+        if      (g_ascii_strcasecmp(n, "quit")       == 0) disabledHotkeys |= (guint)HK_QUIT;
+        else if (g_ascii_strcasecmp(n, "reload")     == 0) disabledHotkeys |= (guint)HK_RELOAD;
+        else if (g_ascii_strcasecmp(n, "inspector")  == 0) disabledHotkeys |= (guint)HK_INSPECTOR;
+        else if (g_ascii_strcasecmp(n, "back")       == 0) disabledHotkeys |= (guint)HK_BACK;
+        else if (g_ascii_strcasecmp(n, "forward")    == 0) disabledHotkeys |= (guint)HK_FORWARD;
+        else if (g_ascii_strcasecmp(n, "fullscreen") == 0) disabledHotkeys |= (guint)HK_FULLSCREEN;
+        else if (g_ascii_strcasecmp(n, "escape")     == 0) disabledHotkeys |= (guint)HK_ESCAPE;
         else {
             g_set_error(error, G_OPTION_ERROR, G_OPTION_ERROR_FAILED,
                         "Unknown hotkey name \"%s\" in --no-hotkey "
@@ -385,13 +385,13 @@ static gboolean parseOnlyHotkeys(const char *option_name, const char *value,
     for (guint i = 0; names[i]; i++) {
         gchar *n = g_strstrip(names[i]);
         if (!*n) continue;
-        if      (g_ascii_strcasecmp(n, "quit")       == 0) disabledHotkeys &= ~HK_QUIT;
-        else if (g_ascii_strcasecmp(n, "reload")     == 0) disabledHotkeys &= ~HK_RELOAD;
-        else if (g_ascii_strcasecmp(n, "inspector")  == 0) disabledHotkeys &= ~HK_INSPECTOR;
-        else if (g_ascii_strcasecmp(n, "back")       == 0) disabledHotkeys &= ~HK_BACK;
-        else if (g_ascii_strcasecmp(n, "forward")    == 0) disabledHotkeys &= ~HK_FORWARD;
-        else if (g_ascii_strcasecmp(n, "fullscreen") == 0) disabledHotkeys &= ~HK_FULLSCREEN;
-        else if (g_ascii_strcasecmp(n, "escape")     == 0) disabledHotkeys &= ~HK_ESCAPE;
+        if      (g_ascii_strcasecmp(n, "quit")       == 0) disabledHotkeys &= ~(guint)HK_QUIT;
+        else if (g_ascii_strcasecmp(n, "reload")     == 0) disabledHotkeys &= ~(guint)HK_RELOAD;
+        else if (g_ascii_strcasecmp(n, "inspector")  == 0) disabledHotkeys &= ~(guint)HK_INSPECTOR;
+        else if (g_ascii_strcasecmp(n, "back")       == 0) disabledHotkeys &= ~(guint)HK_BACK;
+        else if (g_ascii_strcasecmp(n, "forward")    == 0) disabledHotkeys &= ~(guint)HK_FORWARD;
+        else if (g_ascii_strcasecmp(n, "fullscreen") == 0) disabledHotkeys &= ~(guint)HK_FULLSCREEN;
+        else if (g_ascii_strcasecmp(n, "escape")     == 0) disabledHotkeys &= ~(guint)HK_ESCAPE;
         else {
             g_set_error(error, G_OPTION_ERROR, G_OPTION_ERROR_FAILED,
                         "Unknown hotkey name \"%s\" in --only-hotkeys "
@@ -466,7 +466,12 @@ static gboolean parseNoContextMenu(const char *option_name, const char *value,
     return TRUE;
 }
 
-// CLI options
+// CLI options.
+// GOptionEntry stores callbacks in a gpointer field, which ISO C does not
+// guarantee for function pointers. GLib itself relies on this conversion, so
+// suppress -Wpedantic locally around the table.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
 static const GOptionEntry commandLineOptions[] = {
     { "fullscreen", 'f', 0, G_OPTION_ARG_NONE, &fullscreenMode,
       "Start in fullscreen mode", NULL },
@@ -533,6 +538,7 @@ static const GOptionEntry commandLineOptions[] = {
       NULL, "[URL]" },
     { NULL, 0, 0, G_OPTION_ARG_NONE, NULL, NULL, NULL }
 };
+#pragma GCC diagnostic pop
 
 // WPEView event handler (keyboard only)
 static gboolean onViewEvent(WPEView *view, WPEEvent *event, WebKitWebView *webView) {
@@ -674,6 +680,7 @@ static void onLoadChanged(WebKitWebView *webView, WebKitLoadEvent event, gpointe
     case WEBKIT_LOAD_REDIRECTED: stage = "REDIRECTED"; break;
     case WEBKIT_LOAD_COMMITTED:  stage = "COMMITTED";  break;
     case WEBKIT_LOAD_FINISHED:   stage = "FINISHED";   break;
+    default:                     stage = "UNKNOWN";    break;
     }
     g_print("[Load %-10s] %s\n", stage, uri ? uri : "(null)");
 }
@@ -703,6 +710,12 @@ static void onDisplayDisconnected(WPEDisplay *display, GError *error, gpointer d
 // JS that drives the entire context menu.
 // Action ids match the CtxAction enum in C.
 // Placeholder: %s = contextMenuCSS.
+//
+// The concatenated string exceeds the ISO C99 minimum limit of 4095
+// characters, which is a formal restriction only (GCC and Clang support much
+// longer strings). Suppress the warning locally.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Woverlength-strings"
 static const char *ctxMenuScript =
 "(function() {\n"
 "  if (window.__wpeCtxInstalled) return;\n"
@@ -832,6 +845,7 @@ static const char *ctxMenuScript =
 "    } catch (err) { console.log('[ctx] report failed', err); }\n"
 "  }, true);\n"
 "})();\n";
+#pragma GCC diagnostic pop
 
 // CSS for the built-in HTML context menu
 static const char *contextMenuCSS =
@@ -888,10 +902,12 @@ static void onContextMenuReport(WebKitUserContentManager *manager, JSCValue *val
     JSCValue *ln = jsc_value_object_get_property(value, "link");
     JSCValue *im = jsc_value_object_get_property(value, "image");
 
-    int ix = (x && jsc_value_is_number(x)) ? jsc_value_to_int32(x) : -1;
-    int iy = (y && jsc_value_is_number(y)) ? jsc_value_to_int32(y) : -1;
-    gboolean has_link = (ln && jsc_value_is_string(ln));
-    gboolean has_img = (im && jsc_value_is_string(im));
+    // These locals are only consumed by DBG_CTX, which is a no-op when
+    // DEBUG == 0. G_GNUC_UNUSED keeps -Wunused-variable quiet in that case.
+    G_GNUC_UNUSED int ix = (x && jsc_value_is_number(x)) ? jsc_value_to_int32(x) : -1;
+    G_GNUC_UNUSED int iy = (y && jsc_value_is_number(y)) ? jsc_value_to_int32(y) : -1;
+    G_GNUC_UNUSED gboolean has_link = (ln && jsc_value_is_string(ln));
+    G_GNUC_UNUSED gboolean has_img  = (im && jsc_value_is_string(im));
 
     DBG_CTX("report pos=(%d,%d) link=%d image=%d\n",
             ix, iy, has_link, has_img);
@@ -920,7 +936,11 @@ static void onContextMenuAction(WebKitUserContentManager *manager, JSCValue *val
     DBG_CTX("action from JS: id=%d\n", actionId);
     WebKitWebView *webView = savedWebView;
 
+    // -Wswitch-enum requires every enumerator to be listed explicitly.
     switch ((CtxAction)actionId) {
+    case CTX_ACTION_NONE:
+        DBG_CTX("  -> none\n");
+        break;
     case CTX_ACTION_GO_BACK:
         DBG_CTX("  -> go_back (can=%d)\n", webkit_web_view_can_go_back(webView));
         if (webkit_web_view_can_go_back(webView)) webkit_web_view_go_back(webView);
@@ -994,7 +1014,13 @@ static void activate(GApplication *application, gpointer data) {
     // Inject the JS that builds and shows the menu, unless disabled.
     if (contextMenuEnabled) {
         gchar *cssEscaped = g_strescape(contextMenuCSS, NULL);
+        // The format string is a private, compile-time-controlled literal
+        // with exactly one %s placeholder, so -Wformat-nonliteral can be
+        // suppressed safely here.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-nonliteral"
         gchar *script = g_strdup_printf(ctxMenuScript, cssEscaped);
+#pragma GCC diagnostic pop
         WebKitUserScript *ctxScript = webkit_user_script_new(
             script,
             WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
@@ -1034,8 +1060,11 @@ static void activate(GApplication *application, gpointer data) {
         WPEToplevel *toplevel = wpe_view_get_toplevel(wpeView);
         if (toplevel) {
             if (windowWidth > 0 && windowHeight > 0) {
-                DBG("toplevel resize %ux%u\n", windowWidth, windowHeight);
-                wpe_toplevel_resize(toplevel, windowWidth, windowHeight);
+                // wpe_toplevel_resize() takes int; clamp to INT range and cast.
+                int w = (int)MIN(windowWidth,  (guint)G_MAXINT);
+                int h = (int)MIN(windowHeight, (guint)G_MAXINT);
+                DBG("toplevel resize %dx%d\n", w, h);
+                wpe_toplevel_resize(toplevel, w, h);
             }
             wpe_toplevel_set_title(toplevel, defaultTitle);
             if (fullscreenMode) {

@@ -2,8 +2,7 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -20,68 +19,42 @@ jobs:
       tag: ${{ steps.read_version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: false
-
       - name: Read VERSION
         id: read_version
         run: |
-          if [ ! -f VERSION ]; then
-            echo "VERSION file not found" >&2
-            exit 1
-          fi
           VERSION="$(grep -v '^[[:space:]]*$' VERSION | head -n1 | tr -d '[:space:]')"
-          if [ -z "$VERSION" ]; then
-            echo "VERSION file is empty" >&2
-            exit 1
-          fi
+          [ -n "$VERSION" ] || { echo "VERSION empty"; exit 1; }
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Version: $VERSION"
 
-  build:
+  build-native:
     needs: prepare
-    runs-on: ubuntu-24.04
-    container: archlinux:latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - abi: x86_64
+          - runner: ubuntu-24.04
+            abi: x86_64
+            debarch: amd64
+          - runner: ubuntu-24.04-arm   # GitHub native ARM64 runner
+            abi: aarch64
+            debarch: arm64
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
     steps:
-      - name: Update keyring and system
-        run: |
-          # Обновление keyring крайне важно в контейнере Arch, иначе pacman может выдать ошибку из-за истечения срока действия ключей
-          pacman-key --init
-          pacman-key --populate archlinux
-          pacman -Syu --noconfirm
-
       - uses: actions/checkout@v4
-        with:
-          submodules: false
-
-      - name: Install dependencies
+      - name: Install deps
         run: |
-          pacman -S --noconfirm --needed base-devel pkgconf wpewebkit
-
-      - name: Verify pkg-config
-        run: |
-          pkg-config --modversion wpe-webkit-2.0
-          pkg-config --cflags --libs wpe-webkit-2.0
-
+          apt-get update
+          apt-get install -y build-essential pkg-config \
+            libwpewebkit-2.0-dev libjavascriptcoregtk-4.1-dev
       - name: Build
         run: |
           set -e
-          # Использование -static-libgcc вместо -static, поскольку WPE/WebKit в Arch предоставляет только .so
-          # Использование -flto для оптимизации, удаление -fuse-linker-plugin во избежание проблем с плагинами в контейнере
-          cc -std=gnu11 \
-            -O3 \
-            -static-libgcc \
-            -flto=auto \
+          cc -std=gnu11 -O3 -static-libgcc \
             -ffast-math -fno-math-errno -fno-trapping-math \
             -fomit-frame-pointer -fno-semantic-interposition \
-            -fno-plt -fvisibility=hidden \
-            -pthread \
+            -fno-plt -fvisibility=hidden -pthread \
             -DNDEBUG -D_FORTIFY_SOURCE=2 \
             -fstack-protector-strong -fstack-clash-protection \
             -pipe \
@@ -94,72 +67,95 @@ jobs:
             -Wunused -Wunused-macros -Wunused-result -Wvla \
             -Wstack-usage=65536 -Wframe-larger-than=65536 \
             -o "${TOOL_NAME}" wpeplatform-launcher.c \
-            $(pkg-config --cflags --libs wpe-webkit-2.0)
-
-      - name: Verify binary
-        run: |
-          set -e
-          file "${TOOL_NAME}"
-          test -x "${TOOL_NAME}"
-          ldd "${TOOL_NAME}" || true
-
-      - name: Package
-        run: |
-          set -e
-          VERSION="${{ needs.prepare.outputs.version }}"
-          ABI="${{ matrix.abi }}"
-          OUT="dist/${TOOL_NAME}-${ABI}-${VERSION}"
+            $(pkg-config --cflags --libs wpe-webkit-2.0 javascriptcoregtk-4.1)
           mkdir -p dist
-          cp -a "${TOOL_NAME}" "${OUT}"
-          chmod +x "${OUT}"
-          ls -lR dist
+          cp "${TOOL_NAME}" "dist/${TOOL_NAME}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.TOOL_NAME }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
+          path: dist/${{ env.TOOL_NAME }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
 
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+  build-cross:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: armv7l
+            debarch: armhf
+            cross: arm-linux-gnueabihf-
+          - abi: i686
+            debarch: i386
+            cross: i686-linux-gnu-
+          - abi: riscv64
+            debarch: riscv64
+            cross: riscv64-linux-gnu-
+          - abi: ppc64le
+            debarch: ppc64el
+            cross: powerpc64le-linux-gnu-
+          - abi: s390x
+            debarch: s390x
+            cross: s390x-linux-gnu-
+          - abi: armel
+            debarch: armel
+            cross: arm-linux-gnueabi-
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable target arch and install cross toolchain
+        run: |
+          dpkg --add-architecture ${{ matrix.debarch }}
+          apt-get update
+          apt-get install -y crossbuild-essential-${{ matrix.debarch }} pkg-config
+          apt-get install -y \
+            libwpewebkit-2.0-dev:${{ matrix.debarch }} \
+            libjavascriptcoregtk-4.1-dev:${{ matrix.debarch }} || true
+      - name: Build with cross-compiler
+        run: |
+          set -e
+          # Для кросс-компиляции pkg-config должен искать .pc файлы целевой архитектуры
+          export PKG_CONFIG_PATH=/usr/lib/${{ matrix.cross }}/pkgconfig:/usr/share/pkgconfig
+          export PKG_CONFIG_SYSROOT_DIR=/
+          
+          ${{ matrix.cross }}gcc -std=gnu11 -O3 -static-libgcc \
+            -ffast-math -fno-math-errno -fno-trapping-math \
+            -fomit-frame-pointer -fno-semantic-interposition \
+            -fno-plt -fvisibility=hidden -pthread \
+            -DNDEBUG -D_FORTIFY_SOURCE=2 \
+            -fstack-protector-strong -fstack-clash-protection \
+            -pipe \
+            -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion \
+            -Wcast-qual -Wcast-align -Wstrict-prototypes -Wmissing-prototypes \
+            -Wmissing-declarations -Wold-style-definition -Wredundant-decls \
+            -Wnested-externs -Wwrite-strings -Wundef -Wformat=2 -Wformat-security \
+            -Wnull-dereference -Wdouble-promotion -Wpointer-arith \
+            -Wbad-function-cast -Wstrict-aliasing=2 -Wswitch-enum -Wswitch-default \
+            -Wunused -Wunused-macros -Wunused-result -Wvla \
+            -Wstack-usage=65536 -Wframe-larger-than=65536 \
+            -o "${TOOL_NAME}" wpeplatform-launcher.c \
+            $(pkg-config --cflags --libs wpe-webkit-2.0 javascriptcoregtk-4.1)
+          mkdir -p dist
+          cp "${TOOL_NAME}" "dist/${TOOL_NAME}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}"
+      - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.TOOL_NAME }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
           path: dist/${{ env.TOOL_NAME }}-${{ matrix.abi }}-${{ needs.prepare.outputs.version }}
 
   release:
-    needs: [prepare, build]
+    needs: [prepare, build-native, build-cross]
     runs-on: ubuntu-24.04
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
-
-      - name: List artifacts
-        run: ls -lR artifacts
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - run: ls -lR artifacts
+      - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           name: ${{ env.TOOL_NAME }} ${{ needs.prepare.outputs.version }}
-          body: |
-            Release ${{ needs.prepare.outputs.version }} of ${{ env.TOOL_NAME }}.
-
-            WPEPlatform WebKit launcher with configurable hotkeys, context
-            menu, and fullscreen support.
-
-            ## Assets
-
-            - `WPEPlatformLauncher-x86_64-<version>` — binary linked against
-              Arch Linux WPE WebKit
-
-            ## Build environment
-
-            - Arch Linux (`archlinux:latest` container)
-            - `wpewebkit` package from official Arch repository
-            - `-O3 -flto=auto -static-libgcc` (core libraries remain dynamic)
-
-            ## Changes
-            - Initial release
-          files: |
-            artifacts/*
+          files: artifacts/*
           fail_on_unmatched_files: true
-          overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

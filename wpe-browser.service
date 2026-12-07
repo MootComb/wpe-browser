@@ -1,0 +1,20 @@
+[Unit]
+Description=Wpe Browser
+After=network.target graphical.target
+Requires=graphical.target
+
+[Service]
+Type=simple
+User=wpe
+Group=wpe
+PAMName=login
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+WorkingDirectory=/home/wpe
+ExecStart=/usr/bin/cage -m last -- /usr/local/bin/wpe-browser --no-devtools --no-hotkeys --fullscreen --no-contextmenu --no-text-selection --block-modifiers=shift,alt https://mootcomb.github.io/dashboard
+Restart=always
+RestartSec=5
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=graphical.target

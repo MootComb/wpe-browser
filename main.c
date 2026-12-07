@@ -74,6 +74,9 @@ static gboolean mediaStreamEnabled = TRUE; // --enable-mediastream / --no-medias
 // HTML context menu toggle (enabled by default)
 static gboolean contextMenuEnabled = TRUE; // --no-contextmenu
 
+// Text selection toggle (enabled by default)
+static gboolean textSelectionEnabled = TRUE; // --no-text-selection
+
 // Configurable hotkeys as strings (parsed in onViewEvent)
 static gchar *hkQuit = NULL;         // --hotkey-quit
 static gchar *hkReload = NULL;       // --hotkey-reload
@@ -466,6 +469,14 @@ static gboolean parseNoContextMenu(const char *option_name, const char *value,
     return TRUE;
 }
 
+static gboolean parseNoTextSelection(const char *option_name, const char *value,
+                                     gpointer data, GError **error) {
+    (void)option_name; (void)value; (void)data; (void)error;
+    textSelectionEnabled = FALSE;
+    DBG("text selection disabled\n");
+    return TRUE;
+}
+
 // CLI options.
 // GOptionEntry stores callbacks in a gpointer field, which ISO C does not
 // guarantee for function pointers. GLib itself relies on this conversion, so
@@ -502,6 +513,8 @@ static const GOptionEntry commandLineOptions[] = {
     { "no-contextmenu", 0, G_OPTION_FLAG_NO_ARG, G_OPTION_ARG_CALLBACK, (gpointer)parseNoContextMenu,
       "Disable the built-in HTML context menu (right click goes to the page)",
       NULL },
+    { "no-text-selection", 0, G_OPTION_FLAG_NO_ARG, G_OPTION_ARG_CALLBACK, (gpointer)parseNoTextSelection,
+      "Disable mouse text selection on all pages", NULL },
 
     { "hotkey-quit", 0, 0, G_OPTION_ARG_CALLBACK, (gpointer)parseHotkeyQuit,
       "Quit hotkey [default: Ctrl+Q]", "COMBO" },
@@ -1035,6 +1048,24 @@ static void activate(GApplication *application, gpointer data) {
         DBG_CTX("context menu disabled (--no-contextmenu)\n");
     }
 
+    if (!textSelectionEnabled) {
+        static const char *noSelectCSS =
+            "* { -webkit-user-select: none !important;"
+            "    user-select: none !important; }\n"
+            "input, textarea, [contenteditable] {"
+            "    -webkit-user-select: text !important;"
+            "    user-select: text !important; }\n";
+
+        WebKitUserStyleSheet *sheet = webkit_user_style_sheet_new(
+            noSelectCSS,
+            WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_STYLE_LEVEL_USER,
+            NULL, NULL);
+        webkit_user_content_manager_add_style_sheet(userContentManager, sheet);
+        webkit_user_style_sheet_unref(sheet);
+        DBG_CTX("text selection disabled via user stylesheet\n");
+    }
+
     WebKitWebView *webView = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
         "web-context", webContext,
         "network-session", networkSession,
@@ -1093,8 +1124,8 @@ static void activate(GApplication *application, gpointer data) {
         webkit_web_view_load_uri(webView, url);
         g_free(url);
     } else {
-        g_print("[Load] https://wpewebkit.org\n");
-        webkit_web_view_load_uri(webView, "https://wpewebkit.org");
+        g_print("[Load] https://mootcomb.github.io/dashboard\n");
+        webkit_web_view_load_uri(webView, "https://mootcomb.github.io/dashboard");
     }
 
     g_object_unref(webContext);
